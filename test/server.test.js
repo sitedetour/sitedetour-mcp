@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -38,7 +41,7 @@ test('read-only mode hides write tools', async () => {
     const { client } = await connect(() => [200, {}], { readOnly: true });
     const { tools } = await client.listTools();
     assert.ok(tools.every((tool) => tool.annotations.readOnlyHint));
-    assert.equal(tools.length, 5);
+    assert.equal(tools.length, 10);
 });
 
 test('create_redirect payload and dns records', async () => {
@@ -105,4 +108,97 @@ test('does not pass on server errors or follow redirects', async () => {
 test('network errors stay short', async () => {
     const api = createApi({ token: 'secret', fetch: async () => { throw new TypeError('fetch failed secret'); } });
     await assert.rejects(api.get('/all-redirects'), { message: 'Could not reach sitedetour.com.' });
+});
+
+test('audience rules on a redirect', async () => {
+    const AUDIENCE = '22222222-2222-4222-8222-222222222222';
+    const old = [base, { ...base, target: 'https://new.com/old', audience: AUDIENCE }, { ...base, path: 'a' }];
+    const { run, calls } = await connect(() => [200, redirect(old)]);
+    await run('update_redirect', { id: ID, rules: [{ path: '/', target: 'https://new.com/app', type: 302, audience_id: AUDIENCE }] });
+
+    const { paths } = calls.find(({ method }) => method === 'PUT').body;
+    assert.deepEqual(paths.map(({ path, target, audience }) => [path, target, audience ?? null]), [
+        ['', 'https://new.com', null],
+        ['a', 'https://new.com', null],
+        ['', 'https://new.com/app', AUDIENCE],
+    ]);
+
+    const { error, text } = await run('update_redirect', { id: ID, rules: [{ path: '/', target: 'https://new.com' }] });
+    assert.ok(error);
+    assert.match(text, /audience_id/);
+});
+
+test('create_redirects reports failures and carries on', async () => {
+    let count = 0;
+    const { run } = await connect(() => (++count === 2 ? [422, { message: 'Taken.' }] : [201, redirect([base])]));
+    const { data } = await run('create_redirects', { redirects: ['a.com', 'b.com', 'c.com'].map((domain) => ({ domain, target: 'https://new.com' })) });
+
+    assert.deepEqual([data.created, data.failed, data.not_tried], [2, 1, 0]);
+    assert.deepEqual(data.results[1], { domain: 'b.com', error: 'Taken.' });
+});
+
+const qr = { id: ID, name: 'Menu', description: null, target: 'https://a.com', qr_url: 'https://qr.example/x', tags: [], smart_targets: [{ audience: ID, target: 'https://b.com' }], qr_image_options: { size: 2000, dot_style: 'dot', logo: 'abc' } };
+
+test('update_qr_code keeps what is not changed', async () => {
+    const { client, calls } = await connect((_, url) => (url.pathname.includes('image') ? [200, 'aW1n'] : [200, { data: qr }]));
+    const result = await client.callTool({ name: 'update_qr_code', arguments: { id: ID, target: 'https://c.com', color: '#0a5ad4' } });
+
+    const { body } = calls.find(({ method }) => method === 'PUT');
+    assert.equal(body.name, 'Menu');
+    assert.equal(body.target, 'https://c.com');
+    assert.deepEqual(body.smart_targets, qr.smart_targets);
+    assert.deepEqual(body.qr_image_options.qr_color, { red: 10, green: 90, blue: 212 });
+    assert.equal(body.qr_image_options.logo, 'abc');
+    assert.equal(result.content[1].type, 'image');
+    assert.equal(result.content[1].data, 'aW1n');
+});
+
+test('save_qr_code does not overwrite files', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sitedetour-'));
+    const { run } = await connect((_, url) => (url.pathname.includes('image') ? [200, 'aW1n'] : [200, { data: qr }]));
+
+    const file = join(dir, 'menu.svg');
+    assert.equal((await run('save_qr_code', { id: ID, file })).data.bytes, 3);
+    assert.equal(await readFile(file, 'utf8'), 'img');
+    assert.match((await run('save_qr_code', { id: ID, file })).text, /already exists/);
+    assert.match((await run('save_qr_code', { id: ID, file: join(dir, '.zshrc') })).text, /\.png or \.svg/);
+    assert.match((await run('save_qr_code', { id: ID, file: 'menu.png' })).text, /absolute/);
+    await rm(dir, { recursive: true });
+});
+
+test('create_audience conditions', async () => {
+    const { run, calls } = await connect(() => [201, { data: { id: ID, name: 'x', match_type: 'AND', rules: [] } }]);
+    await run('create_audience', {
+        name: 'x',
+        conditions: [
+            { field: 'country', values: ['de'] },
+            { field: 'os', values: ['ios', 'macos'], not: true },
+            { field: 'language', values: ['fr-ca', 'zh-hans-cn'] },
+            { field: 'weekday', values: ['sunday', 'saturday'] },
+            { field: 'query_param', name: 'utm_source', values: ['mail'] },
+            { field: 'near', latitude: 40.7, longitude: -74, miles: 5 },
+            { field: 'period', from: '2027-01-01T00:00:00Z', to: '2027-01-02T00:00:00Z' },
+            { field: 'period', to: '2027-01-02T00:00:00Z' },
+        ],
+    });
+
+    assert.deepEqual(calls[0].body.rules, [
+        { metric: 'Country', operator: 'IN', values: ['DE'] },
+        { metric: 'OperatingSystem', operator: 'NOT_IN', values: ['iOS', 'OS X'] },
+        { metric: 'PreferredLanguage', operator: 'IN', values: ['fr_CA', 'zh_Hans_CN'] },
+        { metric: 'UserDayOfWeek', operator: 'IN', values: [0, 6] },
+        { metric: 'RequestQueryParam', operator: 'IN', values: { key: 'utm_source', values: ['mail'] } },
+        { metric: 'VicinityWithinRadius', operator: 'IN', values: { radius: 5, coordinates: { lat: 40.7, lng: -74 } } },
+        { metric: 'UtcTime', operator: 'BETWEEN', values: [1798761600, 1798848000] },
+        { metric: 'UtcTime', operator: 'LESS_THAN', values: 1798848000 },
+    ]);
+});
+
+test('visit_report', async () => {
+    const { run, calls } = await connect(() => [200, { data: { total: 3, values: [{ key: 'us', value: 2 }, { key: 'de', value: 1 }] } }]);
+    const { data } = await run('visit_report', { start_date: '2027-01-01', end_date: '2027-01-31', by: 'country', id: ID, id_type: 'qr_code' });
+
+    assert.equal(calls[0].path, `/api/analytics/countries/${ID}`);
+    assert.equal(calls[0].query.type, 'QrScan');
+    assert.deepEqual(data.rows[0], { country: 'us', visits: 2 });
 });

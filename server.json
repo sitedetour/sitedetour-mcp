@@ -2,18 +2,18 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.sitedetour/sitedetour-mcp",
   "title": "SiteDetour",
-  "description": "Create and check domain redirects on SiteDetour, with HTTPS and the DNS records to add.",
-  "websiteUrl": "https://www.sitedetour.com",
+  "description": "Manage domain redirects, QR codes, short links, audiences and visit reports on SiteDetour.",
+  "websiteUrl": "https://www.sitedetour.com/features/mcp-server",
   "repository": {
     "url": "https://github.com/sitedetour/sitedetour-mcp",
     "source": "github"
   },
-  "version": "0.1.2",
+  "version": "0.2.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "sitedetour-mcp",
-      "version": "0.1.2",
+      "version": "0.2.0",
       "transport": {
         "type": "stdio"
       },
@@ -27,7 +27,7 @@
         },
         {
           "name": "SITEDETOUR_READ_ONLY",
-          "description": "Set to true to hide the tools that change redirects",
+          "description": "Set to true to only load the tools that can't change anything",
           "isRequired": false,
           "format": "boolean",
           "default": "false"

@@ -1,8 +1,8 @@
 {
   "name": "sitedetour-mcp",
   "mcpName": "io.github.sitedetour/sitedetour-mcp",
-  "version": "0.1.2",
-  "description": "MCP server for managing SiteDetour redirects",
+  "version": "0.2.0",
+  "description": "MCP server for SiteDetour: domain redirects, QR codes, short links and audiences",
   "type": "module",
   "bin": {
     "sitedetour-mcp": "src/index.js"
@@ -25,6 +25,8 @@
     "redirect",
     "url-redirect",
     "domain-redirect",
+    "qr-code",
+    "short-link",
     "dns",
     "sitedetour"
   ],

@@ -18,6 +18,15 @@ const errorMessage = (status, body) => {
     return [...new Set([body?.message, ...details])].filter(Boolean).join(' ') || `SiteDetour API returned ${status}.`;
 };
 
+// QR images come back as plain text, everything else is JSON.
+const parse = (text) => {
+    try {
+        return JSON.parse(text);
+    } catch {
+        return text;
+    }
+};
+
 export const createApi = ({ token, baseUrl = 'https://sitedetour.com', fetch = globalThis.fetch }) => {
     const call = async (method, path, { query = {}, body, auth = true } = {}) => {
         if (auth && !token) throw new ApiError(401, errorMessage(401));
@@ -41,7 +50,7 @@ export const createApi = ({ token, baseUrl = 'https://sitedetour.com', fetch = g
         }).catch(() => {
             throw new ApiError(0, 'Could not reach sitedetour.com.');
         });
-        const data = await response.json().catch(() => null);
+        const data = parse(await response.text());
 
         if (!response.ok) throw new ApiError(response.status, errorMessage(response.status, data));
 
