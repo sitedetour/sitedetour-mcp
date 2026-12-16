@@ -83,7 +83,7 @@ const handler = (run) => async (input) => {
 };
 
 export const createServer = ({ api, readOnly = false }) => {
-    const server = new McpServer({ name: 'sitedetour', version: '0.1.1' });
+    const server = new McpServer({ name: 'sitedetour', version: '0.1.2' });
     const tool = (name, title, description, inputSchema, annotations, run) =>
         server.registerTool(name, { title, description, inputSchema, annotations }, handler(run));
 
